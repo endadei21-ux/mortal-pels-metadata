@@ -1,0 +1,56 @@
+name: Import Mortal Pels metadata
+on:
+  push:
+    paths: ['.github/workflows/import-mortal-pels.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check all 999 records against the precomputed UnixFS CID
+        shell: python
+        run: |
+          import base64, hashlib, io, json, pathlib, urllib.request, zipfile
+          source = "bafybeidtknttcxjrjgo3udbmdpkaouotrefogxxawms6fceoahian4xfbu"
+          images = "bafybeiduxhn4ftftuqrf7yjj4qgmzvkawybajtansbb7tyyw5tt7vmtnny"
+          expected = "bafybeicq2aubkkaclhe4tbg24x636u4j336nz37ba4ptc7lmigc6pxllsu"
+          def var(n):
+              return bytes([n]) if n < 128 else bytes([128+n%128])+var(n//128)
+          def field(tag, data):
+              return bytes([tag])+var(len(data))+data
+          def digest(data):
+              return bytes([18,32])+hashlib.sha256(data).digest()
+          for gateway in ['gateway.pinata.cloud','ipfs.filebase.io','ipfs.io','dweb.link']:
+              try:
+                  with urllib.request.urlopen('https://'+gateway+'/ipfs/'+source,timeout=45) as response:
+                      data=response.read(33485243)
+                  if len(data)!=33485242: continue
+                  archive=zipfile.ZipFile(io.BytesIO(data))
+                  records={}
+                  links=b''
+                  for name in sorted(map(str,range(1,1000))):
+                      info=archive.getinfo('metadata/'+name+'.json')
+                      if info.file_size>10000: raise ValueError('unexpected size')
+                      item=json.loads(archive.read(info))
+                      item['image']='ipfs://'+images+'/'+name+'.png'
+                      raw=json.dumps(item,ensure_ascii=False).encode()
+                      records[name]=raw
+                      links+=field(18,field(10,bytes([1,85])+digest(raw))+field(18,name.encode())+bytes([24])+var(len(raw)))
+                  cid='b'+base64.b32encode(bytes([1,112])+digest(links+bytes([10,2,8,1]))).decode().lower().rstrip('=')
+                  if cid!=expected: raise ValueError('CID mismatch')
+                  break
+              except Exception as error:
+                  print(gateway,type(error).__name__)
+          else: raise RuntimeError('No verified metadata available')
+          folder=pathlib.Path('metadata')
+          folder.mkdir()
+          for name,raw in records.items(): (folder/name).write_bytes(raw)
+      - name: Publish verified records
+        run: |
+          git add -- metadata
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish verified metadata for Mortal Pels 1–999'
+          git push origin HEAD:main
