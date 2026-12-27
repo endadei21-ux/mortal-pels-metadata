@@ -1,5 +1,6 @@
 name: Import Mortal Pels metadata
 on:
+  workflow_dispatch:
   push:
     paths: ['.github/workflows/import-mortal-pels.yml']
 permissions:
@@ -47,10 +48,14 @@ jobs:
                   print(gateway,type(error).__name__)
           else: raise RuntimeError('No verified metadata available')
           folder=pathlib.Path('metadata')
+          if folder.exists():
+              if all((folder/n).read_bytes()==b for n,b in records.items()): exit(0)
+              raise ValueError('Existing metadata differs')
           folder.mkdir()
           for name,raw in records.items(): (folder/name).write_bytes(raw)
       - name: Publish verified records
         run: |
+          test -z "$(git status --porcelain -- metadata)" && exit 0
           git add -- metadata
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish verified metadata for Mortal Pels 1–999'
           git push origin HEAD:main
